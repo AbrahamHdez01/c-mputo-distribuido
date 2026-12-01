@@ -1,0 +1,22 @@
+# Todo el simulador vive en el namespace "mercado".
+# La etiqueta istio-injection=enabled le dice a Istio que meta el sidecar
+# (proxy Envoy) en CADA pod que se cree aquí. Sin esto no hay mTLS.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mercado
+  labels:
+    istio-injection: enabled
+---
+# Credenciales de la base de datos. Las leen postgres y los microservicios.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: db-credenciales
+  namespace: mercado
+type: Opaque
+stringData:
+  POSTGRES_USER: mercado
+  POSTGRES_PASSWORD: mercado
+  POSTGRES_DB: mercado
+  DATABASE_URL: postgres://mercado:mercado@postgres:5432/mercado?sslmode=disable

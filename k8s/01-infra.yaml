@@ -1,0 +1,157 @@
+# =============================================================================
+# 01-infra.yaml — PostgreSQL y Kafka (lo que necesitan los microservicios)
+#
+# Ojo con los NOMBRES de los puertos en los Service: Istio los usa para saber
+# qué protocolo viaja por ahí ("tcp-" = TCP crudo, "http" = HTTP, "grpc" = gRPC).
+# =============================================================================
+
+# ── PostgreSQL ───────────────────────────────────────────────────────────────
+# El esquema y los datos semilla salen de db/init.sql, que deploy.sh mete en
+# el ConfigMap "db-init". Los datos viven en un emptyDir: si el pod se borra,
+# la base vuelve a empezar limpia (suficiente para el simulador).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: mercado
+  labels:
+    app: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          envFrom:
+            - secretRef:
+                name: db-credenciales
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U mercado -d mercado"]
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - name: datos
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+      volumes:
+        - name: datos
+          emptyDir: {}
+        - name: init
+          configMap:
+            name: db-init
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: mercado
+spec:
+  selector:
+    app: postgres
+  ports:
+    - name: tcp-postgres
+      port: 5432
+---
+# ── Kafka (un broker en modo KRaft, igual que en docker-compose) ─────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka
+  namespace: mercado
+  labels:
+    app: kafka
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kafka
+  template:
+    metadata:
+      labels:
+        app: kafka
+    spec:
+      enableServiceLinks: false   # si no, k8s inyecta KAFKA_PORT=... y confunde a Kafka
+      containers:
+        - name: kafka
+          image: apache/kafka:3.7.0
+          ports:
+            - containerPort: 9092
+          env:
+            - { name: KAFKA_NODE_ID, value: "1" }
+            - { name: KAFKA_PROCESS_ROLES, value: "broker,controller" }
+            - { name: KAFKA_LISTENERS, value: "INTERNAL://:9092,CONTROLLER://:29093" }
+            # Los clientes se conectan a "kafka:9092", que es el Service de abajo.
+            - { name: KAFKA_ADVERTISED_LISTENERS, value: "INTERNAL://kafka:9092" }
+            - { name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT" }
+            - { name: KAFKA_INTER_BROKER_LISTENER_NAME, value: "INTERNAL" }
+            - { name: KAFKA_CONTROLLER_LISTENER_NAMES, value: "CONTROLLER" }
+            # El controller habla consigo mismo por localhost (no sale del pod).
+            - { name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@localhost:29093" }
+            - { name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1" }
+            - { name: KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS, value: "0" }
+            - { name: KAFKA_NUM_PARTITIONS, value: "3" }
+            - { name: KAFKA_HEAP_OPTS, value: "-Xmx512m -Xms512m" }
+          # Listo cuando el broker ya acepta conexiones en 9092
+          readinessProbe:
+            tcpSocket:
+              port: 9092
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { memory: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  namespace: mercado
+spec:
+  selector:
+    app: kafka
+  ports:
+    - name: tcp-kafka
+      port: 9092
+---
+# ── kafka-init: crea los 4 tópicos con 3 particiones y termina ───────────────
+# Es un Job (corre una vez). Con 3 particiones, cada una de las 3 réplicas del
+# order-service se queda con una partición de prices.updated.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-init
+  namespace: mercado
+# Gracias al "native sidecar" (ver istio.yaml) el proxy se apaga solo cuando el
+# Job termina; si no, el Job se quedaría colgado para siempre.
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: kafka-init
+          image: apache/kafka:3.7.0
+          command:
+            - sh
+            - -c
+            - |
+              for t in orders.created orders.filled prices.updated users.registered; do
+                /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+                  --topic $t --partitions 3 --replication-factor 1 || exit 1
+              done
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list

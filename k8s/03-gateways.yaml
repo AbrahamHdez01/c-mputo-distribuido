@@ -1,0 +1,217 @@
+# =============================================================================
+# 03-gateways.yaml — Las puertas de entrada al sistema
+#
+#   frontend       → http://localhost:3000   (la página web)
+#   nginx-gateway  → http://localhost:8080   (API HTTP que usa el frontend)
+#   gateway (Go)   → http://localhost:8090   (API que habla gRPC con los servicios)
+#
+# Son Services tipo LoadBalancer: en Docker Desktop quedan publicados en
+# localhost, sin port-forward.
+# =============================================================================
+
+# ── nginx-gateway ────────────────────────────────────────────────────────────
+# Misma idea que nginx-gateway/nginx.conf, adaptada a Kubernetes:
+#   • sin Consul (aquí no existe)
+#   • proxy_pass directo al nombre del Service: el reparto entre las 3 réplicas
+#     lo hace el sidecar de Istio, no nginx
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-gateway-conf
+  namespace: mercado
+data:
+  nginx.conf: |
+    worker_processes 1;
+
+    events {
+        worker_connections 1024;
+    }
+
+    http {
+        # nginx habla HTTP/1.0 con los backends por defecto, y el sidecar de
+        # Istio no lo reconoce como HTTP: lo trataría como TCP crudo y sin
+        # mTLS (y el backend en STRICT lo rechaza). Con 1.1 todo funciona.
+        proxy_http_version 1.1;
+
+        server {
+            listen 8080;
+
+            # CORS para que el frontend (localhost:3000) pueda llamar a la API
+            add_header Access-Control-Allow-Origin  "*" always;
+            add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;
+            add_header Access-Control-Allow-Headers "Content-Type" always;
+
+            if ($request_method = OPTIONS) {
+                return 204;
+            }
+
+            # nginx manda "Host: order-service:8081" (el de proxy_pass). Con ese
+            # Host el sidecar sabe a qué Service va y le aplica mTLS + reparto.
+            # nginx además reenvía los headers de traza que puso el sidecar,
+            # así Jaeger une nginx → servicio en una sola traza.
+
+            location /orders {
+                proxy_pass http://order-service:8081;
+            }
+
+            location /prices {
+                proxy_pass http://price-service:8082;
+            }
+
+            location /users {
+                proxy_pass http://user-service:8083;
+            }
+
+            location /events {
+                proxy_pass http://notification-service:8084;
+            }
+
+            location /health {
+                default_type application/json;
+                return 200 '{"status":"ok","gateway":"nginx"}';
+            }
+        }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx-gateway
+  namespace: mercado
+  labels:
+    app: nginx-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nginx-gateway
+  template:
+    metadata:
+      labels:
+        app: nginx-gateway
+        version: v1
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /health, port: 8080 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+      volumes:
+        - name: conf
+          configMap:
+            name: nginx-gateway-conf
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx-gateway
+  namespace: mercado
+spec:
+  type: LoadBalancer
+  selector:
+    app: nginx-gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+# ── gateway (Go): convierte HTTP → gRPC ──────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: mercado
+  labels:
+    app: gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      labels:
+        app: gateway
+        version: v1
+    spec:
+      containers:
+        - name: gateway
+          image: mercado/gateway:1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /grpc/status, port: 8080 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: mercado
+spec:
+  type: LoadBalancer
+  selector:
+    app: gateway
+  ports:
+    - name: http
+      port: 8090
+      targetPort: 8080
+---
+# ── frontend: HTML estático servido por nginx ────────────────────────────────
+# Sin sidecar: solo le entrega el HTML al navegador, no llama a ningún servicio.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: mercado
+  labels:
+    app: frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      containers:
+        - name: frontend
+          image: mercado/frontend:1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 80
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: mercado
+spec:
+  type: LoadBalancer
+  selector:
+    app: frontend
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 80

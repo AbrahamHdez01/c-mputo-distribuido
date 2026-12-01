@@ -1,0 +1,48 @@
+# =============================================================================
+# 04-mtls.yaml — Comunicación segura entre servicios con mTLS
+#
+# mTLS = TLS "mutuo": los DOS lados presentan un certificado. Así:
+#   • el tráfico entre pods va cifrado
+#   • cada servicio sabe con certeza QUIÉN le está hablando
+#
+# No hay que generar certificados a mano: istiod funciona como autoridad
+# certificadora (CA), le da un certificado a cada sidecar y lo renueva solo.
+# =============================================================================
+
+# STRICT para todo el namespace: un pod del mercado SOLO acepta conexiones
+# mTLS. Cualquier conexión en texto plano (sin certificado) se rechaza.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: mercado
+spec:
+  mtls:
+    mode: STRICT
+---
+# Excepción: las 2 puertas de entrada reciben peticiones del navegador, que no
+# tiene certificado de Istio. PERMISSIVE acepta texto plano de afuera, pero lo
+# que ellas mandan HACIA ADENTRO (a los microservicios) sigue yendo con mTLS.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: entrada-nginx-gateway
+  namespace: mercado
+spec:
+  selector:
+    matchLabels:
+      app: nginx-gateway
+  mtls:
+    mode: PERMISSIVE
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: entrada-gateway
+  namespace: mercado
+spec:
+  selector:
+    matchLabels:
+      app: gateway
+  mtls:
+    mode: PERMISSIVE

@@ -1,0 +1,230 @@
+# =============================================================================
+# 02-microservicios.yaml — Los 3 microservicios con 3 réplicas cada uno
+#
+# Cada Deployment crea un ReplicaSet, y el ReplicaSet se encarga de que
+# SIEMPRE haya 3 pods vivos: si uno muere, crea otro. Eso es "replicas: 3".
+#
+# Cada Service le da un nombre fijo (order-service, price-service, ...) a sus
+# 3 pods. Quien llama a ese nombre no sabe cuál de los 3 le contesta: el
+# sidecar de Istio reparte las peticiones entre ellos.
+#
+# Los nombres de los puertos importan: "http" y "grpc" le dicen a Istio el
+# protocolo, y así puede medir cada petición, trazarla y balancear gRPC.
+# =============================================================================
+
+# ── order-service ────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-service
+  namespace: mercado
+  labels:
+    app: order-service
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: order-service
+  template:
+    metadata:
+      labels:
+        app: order-service
+        version: v1
+    spec:
+      containers:
+        - name: order-service
+          image: mercado/order-service:1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8081
+            - containerPort: 9091
+          env:
+            - { name: KAFKA_BROKERS, value: "kafka:9092" }
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: db-credenciales, key: DATABASE_URL }
+          readinessProbe:
+            httpGet: { path: /health, port: 8081 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: 8081 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-service
+  namespace: mercado
+spec:
+  selector:
+    app: order-service
+  ports:
+    - name: http
+      port: 8081
+    - name: grpc
+      port: 9091
+---
+# ── price-service ────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: price-service
+  namespace: mercado
+  labels:
+    app: price-service
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: price-service
+  template:
+    metadata:
+      labels:
+        app: price-service
+        version: v1
+    spec:
+      containers:
+        - name: price-service
+          image: mercado/price-service:1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8082
+            - containerPort: 9092
+          env:
+            - { name: KAFKA_BROKERS, value: "kafka:9092" }
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: db-credenciales, key: DATABASE_URL }
+          readinessProbe:
+            httpGet: { path: /health, port: 8082 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: 8082 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: price-service
+  namespace: mercado
+spec:
+  selector:
+    app: price-service
+  ports:
+    - name: http
+      port: 8082
+    - name: grpc
+      port: 9092
+---
+# ── user-service ─────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-service
+  namespace: mercado
+  labels:
+    app: user-service
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: user-service
+  template:
+    metadata:
+      labels:
+        app: user-service
+        version: v1
+    spec:
+      containers:
+        - name: user-service
+          image: mercado/user-service:1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8083
+            - containerPort: 9093
+          env:
+            - { name: KAFKA_BROKERS, value: "kafka:9092" }
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: db-credenciales, key: DATABASE_URL }
+          readinessProbe:
+            httpGet: { path: /health, port: 8083 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: 8083 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-service
+  namespace: mercado
+spec:
+  selector:
+    app: user-service
+  ports:
+    - name: http
+      port: 8083
+    - name: grpc
+      port: 9093
+---
+# ── notification-service (1 réplica: solo consume Kafka y guarda la bitácora) ─
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+  namespace: mercado
+  labels:
+    app: notification-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notification-service
+  template:
+    metadata:
+      labels:
+        app: notification-service
+        version: v1
+    spec:
+      containers:
+        - name: notification-service
+          image: mercado/notification-service:1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8084
+          env:
+            - { name: KAFKA_BROKERS, value: "kafka:9092" }
+          readinessProbe:
+            httpGet: { path: /health, port: 8084 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - name: datos
+              mountPath: /data
+      volumes:
+        - name: datos
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-service
+  namespace: mercado
+spec:
+  selector:
+    app: notification-service
+  ports:
+    - name: http
+      port: 8084

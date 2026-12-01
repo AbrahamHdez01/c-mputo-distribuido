@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Simulador de Mercado — Documentación técnica</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+  @page horizontal { size: A4 landscape; margin: 12mm; }
+
+  :root {
+    --tinta: #1f2328;
+    --suave: #59636e;
+    --linea: #d1d9e0;
+    --fondo: #f6f8fa;
+    --azul: #0969da;
+    --verde: #1a7f37;
+    --morado: #8250df;
+    --naranja: #bc4c00;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font: 10.5pt/1.5 -apple-system, "Helvetica Neue", Arial, sans-serif;
+    color: var(--tinta);
+    background: #fff;
+    margin: 0;
+  }
+  h1, h2, h3 { line-height: 1.25; }
+  h2 {
+    font-size: 15pt;
+    margin: 22px 0 8px;
+    padding-bottom: 4px;
+    border-bottom: 2px solid var(--linea);
+    break-after: avoid;
+  }
+  h3 { font-size: 11.5pt; margin: 14px 0 4px; break-after: avoid; }
+  p { margin: 6px 0; }
+  ul { margin: 4px 0; padding-left: 20px; }
+  li { margin: 2px 0; }
+  code {
+    font: 9pt "SF Mono", Menlo, Consolas, monospace;
+    background: var(--fondo);
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  pre {
+    font: 8.5pt/1.4 "SF Mono", Menlo, Consolas, monospace;
+    background: var(--fondo);
+    border: 1px solid var(--linea);
+    border-radius: 6px;
+    padding: 8px 10px;
+    white-space: pre-wrap;
+    break-inside: avoid;
+    margin: 6px 0;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 8px 0;
+    font-size: 9.5pt;
+  }
+  tr { break-inside: avoid; }
+  th, td {
+    border: 1px solid var(--linea);
+    padding: 4px 6px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th { background: var(--fondo); }
+  .ok { color: var(--verde); font-weight: 600; }
+
+  /* Portada */
+  .portada {
+    height: 250mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    break-after: page;
+  }
+  .portada .materia { color: var(--suave); font-size: 12pt; letter-spacing: .5px; }
+  .portada h1 { font-size: 30pt; margin: 8px 0 4px; }
+  .portada .sub { font-size: 14pt; color: var(--suave); margin-bottom: 40px; }
+  .portada table { width: auto; font-size: 11pt; }
+  .portada td { border: none; padding: 3px 20px 3px 0; }
+  .portada td:first-child { color: var(--suave); }
+
+  .requisitos td:first-child { width: 34%; }
+  .evidencia { break-inside: avoid; }
+  .evidencia img { width: 100%; border: 1px solid var(--linea); border-radius: 6px; }
+
+  /* Página del diagrama, en horizontal */
+  .pagina-diagrama { page: horizontal; break-before: page; break-after: page; }
+  .pagina-diagrama h2 { margin-top: 0; }
+  .pagina-diagrama svg { width: 100%; height: auto; display: block; }
+</style>
+</head>
+<body>
+
+<!-- ───────────────────────────── PORTADA ───────────────────────────── -->
+<section class="portada">
+  <div class="materia">CÓMPUTO DISTRIBUIDO — ENTREGA FINAL</div>
+  <h1>Simulador de Mercado</h1>
+  <div class="sub">Documentación técnica del sistema de microservicios en Kubernetes</div>
+  <table>
+    <tr><td>Alumno</td><td>Abraham Martínez Hernández</td></tr>
+    <tr><td>ID</td><td>0261312</td></tr>
+    <tr><td>Repositorio</td><td>github.com/AbrahamHdez01/c-mputo-distribuido</td></tr>
+    <tr><td>Fecha</td><td>Diciembre 2026</td></tr>
+  </table>
+</section>
+
+<!-- ───────────────────────────── 1. RESUMEN ───────────────────────────── -->
+<h2>1. Descripción general</h2>
+<p>
+  El <b>Simulador de Mercado</b> es un sistema distribuido que imita una casa de cambio de
+  criptomonedas: los precios de <code>BTC/USD</code>, <code>ETH/USD</code> y <code>SOL/USD</code> se
+  mueven solos, los usuarios se registran y colocan órdenes de compra o venta, y cuando el
+  precio de mercado alcanza el precio de una orden, la orden se completa automáticamente.
+</p>
+<p>
+  El sistema está formado por <b>3 microservicios de negocio</b> escritos en Go (órdenes, precios y
+  usuarios), un servicio consumidor de eventos (notificaciones), dos puertas de entrada (un
+  gateway NGINX para HTTP y un gateway en Go que traduce HTTP a gRPC), una base de datos
+  PostgreSQL y un broker de Apache Kafka para la mensajería asíncrona. Todo corre dentro de un
+  clúster de <b>Kubernetes</b>, con <b>Istio</b> como service mesh para el mTLS y la observabilidad.
+</p>
+
+<h3>Cumplimiento de los requisitos</h3>
+<table class="requisitos">
+  <tr><th>Requisito</th><th>Cómo se cumple</th><th>Dónde</th></tr>
+  <tr>
+    <td>Proyecto integrado en un clúster de Kubernetes</td>
+    <td>Todos los componentes son Deployments, Services, un Job y un DaemonSet dentro del clúster
+      de Docker Desktop (Kubernetes v1.32). Se despliega con un solo script.</td>
+    <td><code>k8s/</code>, <code>k8s/deploy.sh</code></td>
+  </tr>
+  <tr>
+    <td>3 microservicios con 3 réplicas (ReplicaSet) cada uno</td>
+    <td><code>order-service</code>, <code>price-service</code> y <code>user-service</code> son
+      Deployments con <code>replicas: 3</code>. Cada Deployment crea un ReplicaSet que mantiene 3
+      pods vivos en todo momento.</td>
+    <td><code>k8s/02-microservicios.yaml</code></td>
+  </tr>
+  <tr>
+    <td>Comunicación segura vía mTLS</td>
+    <td>Istio inyecta un proxy Envoy (sidecar) en cada pod. Una <code>PeerAuthentication</code> en
+      modo <b>STRICT</b> obliga a que toda conexión entre pods use mTLS con certificados emitidos
+      por istiod.</td>
+    <td><code>k8s/04-mtls.yaml</code>, <code>k8s/istio.yaml</code></td>
+  </tr>
+  <tr>
+    <td>Observabilidad: logs, métricas y trazas</td>
+    <td><b>Logs:</b> Fluent Bit → Loki → Grafana. <b>Métricas:</b> sidecars → Prometheus →
+      Grafana / Kiali. <b>Trazas:</b> sidecars → Jaeger (OpenTelemetry), muestreo al 100 %.</td>
+    <td><code>k8s/05-observabilidad.yaml</code></td>
+  </tr>
+</table>
+
+<!-- ───────────────────────────── 2. DIAGRAMA ───────────────────────────── -->
+<section class="pagina-diagrama">
+<h2>2. Diagrama de componentes</h2>
+<svg viewBox="0 0 1120 640" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica Neue, Arial, sans-serif">
+  <defs>
+    <marker id="fv" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
+    </marker>
+    <marker id="fg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6e7781"/>
+    </marker>
+    <marker id="fm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8250df"/>
+    </marker>
+    <marker id="fn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#bc4c00"/>
+    </marker>
+  </defs>
+
+  <style>
+    .caja   { fill: #fff; stroke: #0969da; stroke-width: 1.5; }
+    .infra  { fill: #fff8f0; stroke: #bc4c00; stroke-width: 1.5; }
+    .obs    { fill: #fbf8ff; stroke: #8250df; stroke-width: 1.5; }
+    .pod    { fill: #ddf4ff; stroke: #0969da; stroke-width: 1; }
+    .sc     { fill: #dafbe1; stroke: #1a7f37; stroke-width: 1; }
+    .t      { font-size: 13px; font-weight: 600; fill: #1f2328; }
+    .s      { font-size: 10.5px; fill: #59636e; }
+    .xs     { font-size: 9px; fill: #59636e; }
+    .etq    { font-size: 10px; font-weight: 600; }
+    .mtls   { stroke: #1a7f37; stroke-width: 2; fill: none; }
+    .plano  { stroke: #6e7781; stroke-width: 1.6; fill: none; stroke-dasharray: 6 4; }
+    .tele   { stroke: #8250df; stroke-width: 1.6; fill: none; stroke-dasharray: 2 4; }
+    .kafka  { stroke: #bc4c00; stroke-width: 1.6; fill: none; stroke-dasharray: 8 3; }
+  </style>
+
+  <!-- Navegador -->
+  <rect x="10" y="250" width="120" height="70" rx="8" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5"/>
+  <text x="70" y="280" text-anchor="middle" class="t">Usuario</text>
+  <text x="70" y="298" text-anchor="middle" class="s">navegador / curl</text>
+
+  <!-- Clúster -->
+  <rect x="150" y="10" width="960" height="580" rx="12" fill="#fcfcfd" stroke="#1f2328" stroke-width="1.5"/>
+  <text x="166" y="32" class="t">Clúster Kubernetes (Docker Desktop · v1.32)</text>
+
+  <!-- Namespace mercado -->
+  <rect x="166" y="44" width="628" height="534" rx="10" fill="#fff" stroke="#1a7f37" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="180" y="64" class="etq" fill="#1a7f37">namespace: mercado · istio-injection=enabled · PeerAuthentication mTLS STRICT</text>
+
+  <!-- Columna de entrada -->
+  <rect x="182" y="84" width="150" height="62" rx="8" class="caja"/>
+  <text x="257" y="106" text-anchor="middle" class="t">frontend</text>
+  <text x="257" y="122" text-anchor="middle" class="s">nginx · HTML estático</text>
+  <text x="257" y="137" text-anchor="middle" class="xs">LB :3000 · sin sidecar</text>
+
+  <rect x="182" y="214" width="150" height="72" rx="8" class="caja"/>
+  <text x="257" y="236" text-anchor="middle" class="t">nginx-gateway</text>
+  <text x="257" y="252" text-anchor="middle" class="s">reverse proxy HTTP</text>
+  <text x="257" y="267" text-anchor="middle" class="xs">LB :8080 · PERMISSIVE</text>
+  <rect x="296" y="272" width="30" height="10" rx="2" class="sc"/>
+
+  <rect x="182" y="344" width="150" height="72" rx="8" class="caja"/>
+  <text x="257" y="366" text-anchor="middle" class="t">gateway (Go)</text>
+  <text x="257" y="382" text-anchor="middle" class="s">HTTP → gRPC</text>
+  <text x="257" y="397" text-anchor="middle" class="xs">LB :8090 · PERMISSIVE</text>
+  <rect x="296" y="402" width="30" height="10" rx="2" class="sc"/>
+
+  <!-- Microservicios x3 -->
+  <g>
+    <rect x="410" y="84" width="180" height="96" rx="8" class="caja"/>
+    <text x="500" y="104" text-anchor="middle" class="t">order-service ×3</text>
+    <text x="500" y="119" text-anchor="middle" class="xs">HTTP :8081 · gRPC :9091</text>
+    <rect x="422" y="130" width="48" height="36" rx="3" class="pod"/><rect x="426" y="154" width="40" height="8" rx="2" class="sc"/>
+    <rect x="476" y="130" width="48" height="36" rx="3" class="pod"/><rect x="480" y="154" width="40" height="8" rx="2" class="sc"/>
+    <rect x="530" y="130" width="48" height="36" rx="3" class="pod"/><rect x="534" y="154" width="40" height="8" rx="2" class="sc"/>
+    <text x="446" y="146" text-anchor="middle" class="xs">pod</text>
+    <text x="500" y="146" text-anchor="middle" class="xs">pod</text>
+    <text x="554" y="146" text-anchor="middle" class="xs">pod</text>
+  </g>
+  <g>
+    <rect x="410" y="200" width="180" height="96" rx="8" class="caja"/>
+    <text x="500" y="220" text-anchor="middle" class="t">price-service ×3</text>
+    <text x="500" y="235" text-anchor="middle" class="xs">HTTP :8082 · gRPC :9092</text>
+    <rect x="422" y="246" width="48" height="36" rx="3" class="pod"/><rect x="426" y="270" width="40" height="8" rx="2" class="sc"/>
+    <rect x="476" y="246" width="48" height="36" rx="3" class="pod"/><rect x="480" y="270" width="40" height="8" rx="2" class="sc"/>
+    <rect x="530" y="246" width="48" height="36" rx="3" class="pod"/><rect x="534" y="270" width="40" height="8" rx="2" class="sc"/>
+    <text x="446" y="262" text-anchor="middle" class="xs">pod</text>
+    <text x="500" y="262" text-anchor="middle" class="xs">pod</text>
+    <text x="554" y="262" text-anchor="middle" class="xs">pod</text>
+  </g>
+  <g>
+    <rect x="410" y="316" width="180" height="96" rx="8" class="caja"/>
+    <text x="500" y="336" text-anchor="middle" class="t">user-service ×3</text>
+    <text x="500" y="351" text-anchor="middle" class="xs">HTTP :8083 · gRPC :9093</text>
+    <rect x="422" y="362" width="48" height="36" rx="3" class="pod"/><rect x="426" y="386" width="40" height="8" rx="2" class="sc"/>
+    <rect x="476" y="362" width="48" height="36" rx="3" class="pod"/><rect x="480" y="386" width="40" height="8" rx="2" class="sc"/>
+    <rect x="530" y="362" width="48" height="36" rx="3" class="pod"/><rect x="534" y="386" width="40" height="8" rx="2" class="sc"/>
+    <text x="446" y="378" text-anchor="middle" class="xs">pod</text>
+    <text x="500" y="378" text-anchor="middle" class="xs">pod</text>
+    <text x="554" y="378" text-anchor="middle" class="xs">pod</text>
+  </g>
+  <rect x="410" y="440" width="180" height="62" rx="8" class="caja"/>
+  <text x="500" y="462" text-anchor="middle" class="t">notification-service</text>
+  <text x="500" y="478" text-anchor="middle" class="xs">HTTP :8084 · consume 4 tópicos</text>
+  <rect x="554" y="486" width="30" height="10" rx="2" class="sc"/>
+
+  <!-- Infraestructura -->
+  <rect x="640" y="110" width="140" height="80" rx="8" class="infra"/>
+  <text x="710" y="136" text-anchor="middle" class="t">PostgreSQL 16</text>
+  <text x="710" y="152" text-anchor="middle" class="xs">orders · prices · users</text>
+  <text x="710" y="166" text-anchor="middle" class="xs">TCP :5432</text>
+  <rect x="744" y="174" width="30" height="10" rx="2" class="sc"/>
+
+  <rect x="640" y="300" width="140" height="110" rx="8" class="infra"/>
+  <text x="710" y="324" text-anchor="middle" class="t">Apache Kafka</text>
+  <text x="710" y="340" text-anchor="middle" class="xs">KRaft · TCP :9092</text>
+  <text x="710" y="356" text-anchor="middle" class="xs">orders.created</text>
+  <text x="710" y="368" text-anchor="middle" class="xs">orders.filled</text>
+  <text x="710" y="380" text-anchor="middle" class="xs">prices.updated</text>
+  <text x="710" y="392" text-anchor="middle" class="xs">users.registered</text>
+  <rect x="744" y="394" width="30" height="10" rx="2" class="sc"/>
+
+  <!-- Usuario → entradas (texto plano, fuera del mesh) -->
+  <path d="M130 270 L160 270 L160 115 L178 115" class="plano" marker-end="url(#fg)"/>
+  <path d="M130 285 L178 250" class="plano" marker-end="url(#fg)"/>
+  <path d="M130 300 L160 300 L160 380 L178 380" class="plano" marker-end="url(#fg)"/>
+
+  <!-- Entradas → microservicios (mTLS) -->
+  <path d="M332 250 L372 250" class="mtls"/>
+  <path d="M332 380 L372 380" class="mtls"/>
+  <path d="M372 132 L372 471" class="mtls"/>
+  <path d="M372 132 L406 132" class="mtls" marker-end="url(#fv)"/>
+  <path d="M372 248 L406 248" class="mtls" marker-end="url(#fv)"/>
+  <path d="M372 364 L406 364" class="mtls" marker-end="url(#fv)"/>
+  <path d="M372 471 L406 471" class="mtls" marker-end="url(#fv)"/>
+  <text x="352" y="200" class="etq" fill="#1a7f37" transform="rotate(-90 352 200)">HTTP / gRPC + mTLS</text>
+
+  <!-- Microservicios → infraestructura -->
+  <path d="M590 132 L615 132" class="mtls"/>
+  <path d="M590 248 L615 248" class="mtls"/>
+  <path d="M590 364 L615 364" class="mtls"/>
+  <path d="M615 132 L615 364" class="mtls"/>
+  <path d="M615 150 L636 150" class="mtls" marker-end="url(#fv)"/>
+  <path d="M615 340 L636 340" class="mtls" marker-end="url(#fv)"/>
+  <text x="604" y="226" class="etq" fill="#1a7f37" transform="rotate(-90 604 226)">TCP + mTLS</text>
+  <!-- Kafka → consumidores -->
+  <path d="M710 410 L710 480 L594 480" class="kafka" marker-end="url(#fn)"/>
+  <text x="716" y="450" class="etq" fill="#bc4c00">eventos</text>
+  
+  <!-- istio-system -->
+  <rect x="812" y="44" width="284" height="534" rx="10" fill="#fff" stroke="#8250df" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="826" y="64" class="etq" fill="#8250df">namespace: istio-system</text>
+
+  <rect x="830" y="80" width="250" height="56" rx="8" fill="#f0fff4" stroke="#1a7f37" stroke-width="1.5"/>
+  <text x="955" y="102" text-anchor="middle" class="t">istiod</text>
+  <text x="955" y="120" text-anchor="middle" class="xs">CA: emite y rota los certificados mTLS</text>
+  <path d="M830 108 L798 108" class="mtls" stroke-dasharray="3 3" marker-end="url(#fv)"/>
+
+  <rect x="830" y="160" width="120" height="58" rx="8" class="obs"/>
+  <text x="890" y="184" text-anchor="middle" class="t">Prometheus</text>
+  <text x="890" y="200" text-anchor="middle" class="xs">métricas · :9090</text>
+
+  <rect x="960" y="160" width="120" height="58" rx="8" class="obs"/>
+  <text x="1020" y="184" text-anchor="middle" class="t">Grafana</text>
+  <text x="1020" y="200" text-anchor="middle" class="xs">dashboards · :3001</text>
+
+  <rect x="830" y="260" width="120" height="58" rx="8" class="obs"/>
+  <text x="890" y="284" text-anchor="middle" class="t">Jaeger</text>
+  <text x="890" y="300" text-anchor="middle" class="xs">trazas · :16686</text>
+
+  <rect x="960" y="260" width="120" height="58" rx="8" class="obs"/>
+  <text x="1020" y="284" text-anchor="middle" class="t">Kiali</text>
+  <text x="1020" y="300" text-anchor="middle" class="xs">grafo del mesh · :20001</text>
+
+  <rect x="830" y="360" width="120" height="58" rx="8" class="obs"/>
+  <text x="890" y="384" text-anchor="middle" class="t">Fluent Bit</text>
+  <text x="890" y="400" text-anchor="middle" class="xs">DaemonSet · recolector</text>
+
+  <rect x="960" y="360" width="120" height="58" rx="8" class="obs"/>
+  <text x="1020" y="384" text-anchor="middle" class="t">Loki</text>
+  <text x="1020" y="400" text-anchor="middle" class="xs">almacén de logs</text>
+
+  <!-- Flujos de telemetría -->
+  <path d="M794 189 L826 189" class="tele" marker-end="url(#fm)"/>
+  <path d="M794 289 L826 289" class="tele" marker-end="url(#fm)"/>
+  <path d="M794 389 L826 389" class="tele" marker-end="url(#fm)"/>
+  <path d="M950 389 L956 389" class="tele" marker-end="url(#fm)"/>
+  <path d="M1080 389 L1092 389 L1092 189 L1084 189" class="tele" marker-end="url(#fm)"/>
+  <path d="M950 189 L956 189" class="tele" marker-end="url(#fm)"/>
+
+  <text x="830" y="450" class="xs">Cada sidecar Envoy reporta:</text>
+  <text x="830" y="465" class="xs">• métricas → Prometheus (scrape :15020)</text>
+  <text x="830" y="480" class="xs">• spans → Jaeger (OTLP gRPC :4317)</text>
+  <text x="830" y="495" class="xs">• access log → stdout → Fluent Bit → Loki</text>
+  <text x="830" y="515" class="xs">Grafana consulta Prometheus y Loki;</text>
+  <text x="830" y="530" class="xs">Kiali consulta Prometheus.</text>
+
+  <!-- Leyenda -->
+  <g transform="translate(166 600)">
+    <path d="M0 10 L36 10" class="mtls"/><text x="42" y="14" class="s">tráfico interno con mTLS</text>
+    <path d="M200 10 L236 10" class="plano"/><text x="242" y="14" class="s">tráfico externo (sin certificado)</text>
+    <path d="M440 10 L476 10" class="kafka"/><text x="482" y="14" class="s">eventos asíncronos de Kafka</text>
+    <path d="M650 10 L686 10" class="tele"/><text x="692" y="14" class="s">telemetría</text>
+    <rect x="780" y="5" width="30" height="10" rx="2" class="sc"/><text x="816" y="14" class="s">sidecar Envoy (Istio)</text>
+  </g>
+</svg>
+</section>
+
+<!-- ───────────────────────────── 3. COMPONENTES ───────────────────────────── -->
+<h2>3. Componentes</h2>
+<table>
+  <tr><th>Componente</th><th>Tecnología</th><th>Réplicas</th><th>Puertos</th><th>Responsabilidad</th></tr>
+  <tr><td><b>order-service</b></td><td>Go · HTTP + gRPC</td><td>3</td><td>8081 / 9091</td>
+      <td>Crea y lista órdenes. Consume <code>prices.updated</code> y completa (FILLED) las órdenes cuyo precio alcanzó el mercado.</td></tr>
+  <tr><td><b>price-service</b></td><td>Go · HTTP + gRPC</td><td>3</td><td>8082 / 9092</td>
+      <td>Mueve los precios ±0.5 % cada 5 s y publica cada cambio en <code>prices.updated</code>.</td></tr>
+  <tr><td><b>user-service</b></td><td>Go · HTTP + gRPC</td><td>3</td><td>8083 / 9093</td>
+      <td>Registra y lista traders (saldo inicial 10 000). Publica en <code>users.registered</code>.</td></tr>
+  <tr><td>notification-service</td><td>Go · SQLite</td><td>1</td><td>8084</td>
+      <td>Consume los 4 tópicos de Kafka y guarda una bitácora de eventos (<code>/events</code>).</td></tr>
+  <tr><td>nginx-gateway</td><td>NGINX 1.27</td><td>1</td><td>8080</td>
+      <td>Puerta de entrada HTTP: enruta <code>/orders</code>, <code>/prices</code>, <code>/users</code>, <code>/events</code>.</td></tr>
+  <tr><td>gateway</td><td>Go · gRPC client</td><td>1</td><td>8090</td>
+      <td>Recibe HTTP/JSON y llama a los microservicios por gRPC (<code>/grpc/...</code>).</td></tr>
+  <tr><td>frontend</td><td>NGINX · HTML/JS</td><td>1</td><td>3000</td>
+      <td>Interfaz web: precios en vivo, órdenes y registro de usuarios.</td></tr>
+  <tr><td>postgres</td><td>PostgreSQL 16</td><td>1</td><td>5432</td>
+      <td>Base de datos única compartida por las 9 réplicas. Esquema en <code>db/init.sql</code>.</td></tr>
+  <tr><td>kafka</td><td>Apache Kafka 3.7 (KRaft)</td><td>1</td><td>9092</td>
+      <td>Broker de eventos. 4 tópicos de 3 particiones, creados por el Job <code>kafka-init</code>.</td></tr>
+</table>
+
+<h3>Tipos de comunicación</h3>
+<ul>
+  <li><b>Síncrona HTTP/JSON:</b> navegador → nginx-gateway → microservicio.</li>
+  <li><b>Síncrona gRPC/Protobuf:</b> gateway (Go) → microservicio. El contrato está en <code>proto/market.proto</code>.</li>
+  <li><b>Asíncrona con Kafka:</b> los servicios publican eventos y otros los consumen sin conocerse entre sí
+      (por ejemplo, <code>price-service</code> publica precios y <code>order-service</code> hace el matching al recibirlos).</li>
+</ul>
+
+<!-- ───────────────────────────── 4. KUBERNETES ───────────────────────────── -->
+<h2>4. Despliegue en Kubernetes</h2>
+<p>Los manifiestos están en la carpeta <code>k8s/</code> y se aplican en orden numérico:</p>
+<table>
+  <tr><th>Archivo</th><th>Contenido</th></tr>
+  <tr><td><code>istio.yaml</code></td><td>Configuración de instalación de Istio (perfil <i>minimal</i>, proveedor de trazas Jaeger).</td></tr>
+  <tr><td><code>00-namespace.yaml</code></td><td>Namespace <code>mercado</code> con <code>istio-injection=enabled</code> y Secret con las credenciales de la base de datos.</td></tr>
+  <tr><td><code>01-infra.yaml</code></td><td>PostgreSQL, Kafka y el Job <code>kafka-init</code> que crea los tópicos.</td></tr>
+  <tr><td><code>02-microservicios.yaml</code></td><td>Deployments y Services de order, price y user (3 réplicas cada uno) y de notification.</td></tr>
+  <tr><td><code>03-gateways.yaml</code></td><td>nginx-gateway (configuración en ConfigMap), gateway en Go y frontend, expuestos como LoadBalancer.</td></tr>
+  <tr><td><code>04-mtls.yaml</code></td><td>Políticas <code>PeerAuthentication</code> de mTLS.</td></tr>
+  <tr><td><code>05-observabilidad.yaml</code></td><td>Telemetry de Istio, Fluent Bit (DaemonSet) y publicación de los dashboards.</td></tr>
+</table>
+
+<h3>Réplicas y ReplicaSets</h3>
+<p>
+  Cada microservicio de negocio es un <b>Deployment</b> con <code>replicas: 3</code>. El Deployment
+  crea un <b>ReplicaSet</b>, y el ReplicaSet se encarga de que existan siempre 3 pods: si un pod
+  falla o se borra, crea otro. Un <b>Service</b> (<code>order-service</code>, etc.) le da un nombre
+  DNS fijo a los 3 pods, y el sidecar de Istio reparte cada petición HTTP o gRPC entre ellos.
+  Las 3 réplicas son intercambiables porque no guardan estado: todo vive en PostgreSQL.
+</p>
+<p>Además, cada pod tiene <i>readiness</i> y <i>liveness probes</i> sobre <code>/health</code>, y límites de CPU y memoria.</p>
+
+<h3>Cómo ejecutarlo</h3>
+<pre>
+# Requisito: Docker Desktop con Kubernetes activado (Settings → Kubernetes)
+./k8s/deploy.sh       # instala Istio + addons, construye imágenes y aplica k8s/
+./k8s/verificar.sh    # demuestra réplicas, mTLS y genera tráfico para observabilidad
+</pre>
+<table>
+  <tr><th>Interfaz</th><th>URL</th></tr>
+  <tr><td>Frontend</td><td><code>http://localhost:3000</code></td></tr>
+  <tr><td>API HTTP (nginx-gateway)</td><td><code>http://localhost:8080</code></td></tr>
+  <tr><td>API gRPC (gateway Go)</td><td><code>http://localhost:8090</code></td></tr>
+  <tr><td>Grafana (métricas y logs)</td><td><code>http://localhost:3001</code></td></tr>
+  <tr><td>Jaeger (trazas)</td><td><code>http://localhost:16686/jaeger</code></td></tr>
+  <tr><td>Kiali (grafo del mesh)</td><td><code>http://localhost:20001</code></td></tr>
+  <tr><td>Prometheus</td><td><code>http://localhost:9090</code></td></tr>
+</table>
+
+<!-- ───────────────────────────── 5. mTLS ───────────────────────────── -->
+<h2>5. Seguridad: mTLS con Istio</h2>
+<p>
+  <b>mTLS</b> (TLS mutuo) significa que <b>ambos</b> extremos de una conexión presentan un certificado.
+  Con eso el tráfico va cifrado y cada servicio comprueba la identidad del otro.
+</p>
+<ul>
+  <li><b>Sidecar:</b> como el namespace tiene <code>istio-injection=enabled</code>, cada pod recibe un
+      contenedor extra con el proxy Envoy. El servicio sigue hablando en texto plano con su propio
+      sidecar, dentro del pod, y los sidecars cifran entre ellos. Por eso el código de los servicios no cambió.</li>
+  <li><b>Certificados:</b> <code>istiod</code> funciona como autoridad certificadora. A cada sidecar le
+      entrega un certificado X.509 con una identidad SPIFFE
+      (<code>spiffe://cluster.local/ns/mercado/sa/default</code>) y lo rota automáticamente.</li>
+  <li><b>Política STRICT:</b> la <code>PeerAuthentication</code> <code>default</code> del namespace
+      <code>mercado</code> rechaza cualquier conexión sin certificado.</li>
+  <li><b>Excepciones:</b> <code>nginx-gateway</code> y <code>gateway</code> están en modo PERMISSIVE, porque
+      reciben peticiones del navegador, que no tiene certificado. Lo que ellos envían hacia los
+      microservicios sí va con mTLS. El <code>frontend</code> no lleva sidecar porque solo sirve HTML.</li>
+</ul>
+
+<!-- ───────────────────────────── 6. OBSERVABILIDAD ───────────────────────────── -->
+<h2>6. Observabilidad: los tres pilares</h2>
+<table>
+  <tr><th>Pilar</th><th>Qué se recolecta</th><th>Flujo</th><th>Dónde se consulta</th></tr>
+  <tr><td><b>Logs</b></td>
+      <td>La salida estándar de cada contenedor: logs de los servicios en Go (Kafka, matching, conexiones)
+          y el <i>access log</i> de Envoy, con una línea por petición.</td>
+      <td>Fluent Bit (DaemonSet) lee <code>/var/log/containers</code>, agrega etiquetas
+          <code>namespace</code>, <code>pod</code> y <code>app</code>, y envía a Loki.</td>
+      <td>Grafana → Explore → Loki<br><code>{namespace="mercado"}</code></td></tr>
+  <tr><td><b>Métricas</b></td>
+      <td>Peticiones por segundo, latencia (p50, p90, p99), códigos de respuesta, bytes enviados y
+          conexiones TCP, por servicio y por réplica.</td>
+      <td>Cada sidecar expone métricas en <code>:15020</code>; Prometheus las consulta (scrape).</td>
+      <td>Grafana → <i>Istio Service Dashboard</i>; Kiali; Prometheus</td></tr>
+  <tr><td><b>Trazas</b></td>
+      <td>Un <i>span</i> por salto: navegador → nginx-gateway → microservicio, con duración y
+          código de respuesta.</td>
+      <td>Los sidecars envían spans por OpenTelemetry (<code>:4317</code>) a Jaeger. El recurso
+          <code>Telemetry</code> fija el muestreo en 100 %.</td>
+      <td>Jaeger → Service <code>nginx-gateway.mercado</code></td></tr>
+</table>
+<p>
+  Para que una traza junte todos los saltos, cada servicio debe reenviar los encabezados de
+  traza (<code>traceparent</code>, <code>x-request-id</code>, <code>x-b3-*</code>). NGINX los reenvía
+  por defecto, y el gateway en Go los copia de la petición HTTP a la llamada gRPC
+  (función <code>withTrace</code> en <code>gateway/main.go</code>).
+</p>
+
+<!-- ───────────────────────────── 7. EVIDENCIAS ───────────────────────────── -->
+<h2 style="break-before: page;">7. Evidencias de funcionamiento</h2>
+<p>Las salidas siguientes son de <code>./k8s/verificar.sh</code>, ejecutado sobre el clúster de Docker Desktop.</p>
+
+<h3>7.1 Tres microservicios con tres réplicas cada uno</h3>
+<pre>
+NAME                            READY   UP-TO-DATE   AVAILABLE
+deployment.apps/order-service   3/3     3            3
+deployment.apps/price-service   3/3     3            3
+deployment.apps/user-service    3/3     3            3
+
+NAME                                       DESIRED   CURRENT   READY
+replicaset.apps/order-service-588846c564   3         3         3
+replicaset.apps/price-service-7bb89985d5   3         3         3
+replicaset.apps/user-service-64b68f5457    3         3         3
+
+NAME                             READY   STATUS    RESTARTS
+order-service-588846c564-478jg   2/2     Running   0
+order-service-588846c564-btcw6   2/2     Running   0
+order-service-588846c564-d8px8   2/2     Running   0
+price-service-7bb89985d5-6w692   2/2     Running   0
+...                              (9 pods, cada uno con 2 contenedores: servicio + sidecar)
+</pre>
+<p>Seis peticiones seguidas a <code>/prices</code>: el header <code>X-Instance</code> muestra que contestan réplicas distintas.</p>
+<pre>
+x-instance: price-service-7bb89985d5-xdhrh
+x-instance: price-service-7bb89985d5-6w692
+x-instance: price-service-7bb89985d5-bd5h2
+x-instance: price-service-7bb89985d5-6w692
+x-instance: price-service-7bb89985d5-bd5h2
+x-instance: price-service-7bb89985d5-6w692
+</pre>
+
+<h3>7.2 Comunicación segura vía mTLS</h3>
+<pre>
+$ kubectl get peerauthentication -n mercado
+NAME                    MODE
+default                 STRICT
+entrada-gateway         PERMISSIVE
+entrada-nginx-gateway   PERMISSIVE
+
+$ istioctl proxy-config secret order-service-588846c564-478jg -n mercado
+RESOURCE NAME   TYPE         STATUS   VALID CERT   NOT AFTER              NOT BEFORE
+default         Cert Chain   ACTIVE   true         2026-12-02T00:41:42Z   2026-12-01T00:39:42Z
+ROOTCA          CA           ACTIVE   true         2036-11-28T00:32:56Z   2026-12-01T00:32:56Z
+
+Prueba A — DENTRO del mesh (nginx-gateway → order-service):
+{"status":"ok","service":"order-service"}          <span class="ok">✓ acepta: va con mTLS</span>
+
+Prueba B — FUERA del mesh (pod sin sidecar → order-service, texto plano):
+curl: (56) Recv failure: Connection reset by peer  <span class="ok">✓ rechazada por mTLS STRICT</span>
+</pre>
+<p>
+  Prometheus etiqueta cada petición con la política de seguridad que se usó. Todas las peticiones
+  que reciben los microservicios llegan con <code>mutual_tls</code>. Las dos puertas de entrada
+  muestran <code>none</code> porque esas peticiones vienen del navegador, fuera del clúster.
+</p>
+<pre>
+sum by (destination_workload, connection_security_policy) (istio_requests_total{reporter="destination"})
+
+order-service    mutual_tls      user-service     mutual_tls
+price-service    mutual_tls      nginx-gateway    none   (entrada desde el navegador)
+gateway          none   (entrada desde el navegador)
+</pre>
+<div class="evidencia">
+<p>En Kiali, el grafo del namespace muestra un candado en cada conexión protegida con mTLS:</p>
+<img src="img/kiali-mtls.png" alt="Grafo de Kiali con candados de mTLS">
+</div>
+
+<div class="evidencia">
+<h3 style="break-before: page;">7.3 Métricas — Grafana + Prometheus</h3>
+<p>El <i>Istio Mesh Dashboard</i> muestra peticiones por segundo, tasa de éxito y latencias p50, p90 y p99 de cada microservicio:</p>
+<img src="img/grafana-metricas.png" alt="Dashboard de métricas en Grafana">
+</div>
+
+<div class="evidencia">
+<h3>7.4 Logs — Grafana + Loki</h3>
+<p>Consulta <code>{namespace="mercado", container=~"order-service|price-service|user-service"}</code>. Se ven los eventos de Kafka publicados y recibidos por las réplicas:</p>
+<img src="img/grafana-logs.png" alt="Logs de los microservicios en Grafana Explore">
+</div>
+
+<div class="evidencia">
+<h3>7.5 Trazas — Jaeger</h3>
+<p>Una petición a <code>/orders</code> genera una traza con 3 spans: la entrada a nginx-gateway, la salida de nginx-gateway y la entrada a order-service.</p>
+<img src="img/jaeger-traza.png" alt="Traza en Jaeger">
+</div>
+
+<!-- ───────────────────────────── 8. CAMBIOS ───────────────────────────── -->
+<h2>8. Cambios respecto a la versión con Docker Compose</h2>
+<ul>
+  <li><b>Consul es opcional:</b> si no se define <code>CONSUL_ADDR</code>, los servicios no se registran en él.
+      En Kubernetes, el descubrimiento de servicios lo hacen el DNS y los Services del clúster.
+      <code>docker-compose.yml</code> sigue funcionando igual.</li>
+  <li><b>Propagación de trazas en el gateway en Go:</b> la función <code>withTrace</code> copia los
+      headers de traza de la petición HTTP a la llamada gRPC.</li>
+  <li><b>NGINX en Kubernetes</b> usa una configuración propia (ConfigMap) con
+      <code>proxy_http_version 1.1</code>. Con HTTP/1.0, el sidecar no reconoce el tráfico como HTTP y no
+      puede aplicarle mTLS.</li>
+  <li><b>Native sidecars:</b> Istio arranca el proxy antes que el contenedor del servicio, así los
+      servicios no fallan al conectarse a PostgreSQL al arrancar.</li>
+</ul>
+
+</body>
+</html>

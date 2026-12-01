@@ -1,0 +1,47 @@
+# =============================================================================
+# istio.yaml — Cómo se instala Istio (lo usa deploy.sh con istioctl)
+#
+# Istio es la "service mesh": mete un proxy (Envoy) al lado de cada pod, el
+# famoso SIDECAR. Todo el tráfico entre pods pasa por esos proxies, y eso nos
+# da gratis, sin tocar el código de los servicios:
+#   • mTLS entre servicios (cifrado + identidad de cada lado)
+#   • métricas de cada petición (las recoge Prometheus)
+#   • trazas distribuidas (se mandan a Jaeger)
+#   • access logs de cada petición (los recoge Loki)
+# =============================================================================
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+spec:
+  # "minimal" = solo istiod (el cerebro de Istio). No necesitamos su ingress
+  # gateway porque la entrada ya la hace nuestro nginx-gateway.
+  profile: minimal
+
+  meshConfig:
+    enableTracing: true
+    # Las trazas se mandan a Jaeger por OpenTelemetry (puerto 4317).
+    # Qué porcentaje de peticiones se traza se define en 05-observabilidad.yaml.
+    extensionProviders:
+      - name: jaeger
+        opentelemetry:
+          service: jaeger-collector.istio-system.svc.cluster.local
+          port: 4317
+
+  values:
+    pilot:
+      env:
+        # "Native sidecar": Kubernetes arranca el proxy ANTES que el servicio.
+        # Así el servicio no intenta conectarse a PostgreSQL sin proxy listo.
+        ENABLE_NATIVE_SIDECARS: "true"
+      # Pedimos poquitos recursos para que todo quepa en Docker Desktop.
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+    global:
+      proxy:
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+          limits:
+            memory: 256Mi

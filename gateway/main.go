@@ -163,13 +163,31 @@ func initGRPC() {
 	}
 }
 
+// traceHeaders son los headers con los que el sidecar de Istio (Envoy) arma una
+// traza. Si los copiamos de la petición HTTP a la llamada gRPC, Jaeger muestra
+// el recorrido gateway → servicio como UNA sola traza y no como dos sueltas.
+var traceHeaders = []string{
+	"x-request-id", "traceparent", "tracestate",
+	"x-b3-traceid", "x-b3-spanid", "x-b3-parentspanid", "x-b3-sampled", "x-b3-flags", "b3",
+}
+
+func withTrace(ctx context.Context, r *http.Request) context.Context {
+	md := metadata.MD{}
+	for _, h := range traceHeaders {
+		if v := r.Header.Get(h); v != "" {
+			md.Set(h, v)
+		}
+	}
+	return metadata.NewOutgoingContext(ctx, md)
+}
+
 // callGRPC ejecuta una llamada gRPC y responde en JSON. X-Served-By lleva el
 // hostname de la réplica que atendió (lo manda el servidor en el header gRPC
 // "x-instance"), así se ve el reparto entre réplicas.
-func callGRPC(w http.ResponseWriter, service string, okStatus int,
+func callGRPC(w http.ResponseWriter, r *http.Request, service string, okStatus int,
 	call func(ctx context.Context, conn *grpc.ClientConn, opts ...grpc.CallOption) (interface{}, error)) {
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(withTrace(context.Background(), r), 5*time.Second)
 	defer cancel()
 
 	var hdr metadata.MD
@@ -193,7 +211,7 @@ func callGRPC(w http.ResponseWriter, service string, okStatus int,
 }
 
 func grpcOrders(w http.ResponseWriter, r *http.Request) {
-	callGRPC(w, "order-service", http.StatusOK, func(ctx context.Context, conn *grpc.ClientConn, opts ...grpc.CallOption) (interface{}, error) {
+	callGRPC(w, r, "order-service", http.StatusOK, func(ctx context.Context, conn *grpc.ClientConn, opts ...grpc.CallOption) (interface{}, error) {
 		resp, err := pb.NewOrderServiceClient(conn).ListOrders(ctx, &pb.ListOrdersRequest{}, opts...)
 		if err != nil {
 			return nil, err
@@ -212,13 +230,13 @@ func grpcCreateOrder(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "JSON inválido", http.StatusBadRequest)
 		return
 	}
-	callGRPC(w, "order-service", http.StatusCreated, func(ctx context.Context, conn *grpc.ClientConn, opts ...grpc.CallOption) (interface{}, error) {
+	callGRPC(w, r, "order-service", http.StatusCreated, func(ctx context.Context, conn *grpc.ClientConn, opts ...grpc.CallOption) (interface{}, error) {
 		return pb.NewOrderServiceClient(conn).CreateOrder(ctx, &req, opts...)
 	})
 }
 
 func grpcPrices(w http.ResponseWriter, r *http.Request) {
-	callGRPC(w, "price-service", http.StatusOK, func(ctx context.Context, conn *grpc.ClientConn, opts ...grpc.CallOption) (interface{}, error) {
+	callGRPC(w, r, "price-service", http.StatusOK, func(ctx context.Context, conn *grpc.ClientConn, opts ...grpc.CallOption) (interface{}, error) {
 		resp, err := pb.NewPriceServiceClient(conn).ListPrices(ctx, &pb.ListPricesRequest{}, opts...)
 		if err != nil {
 			return nil, err
@@ -228,7 +246,7 @@ func grpcPrices(w http.ResponseWriter, r *http.Request) {
 }
 
 func grpcUsers(w http.ResponseWriter, r *http.Request) {
-	callGRPC(w, "user-service", http.StatusOK, func(ctx context.Context, conn *grpc.ClientConn, opts ...grpc.CallOption) (interface{}, error) {
+	callGRPC(w, r, "user-service", http.StatusOK, func(ctx context.Context, conn *grpc.ClientConn, opts ...grpc.CallOption) (interface{}, error) {
 		resp, err := pb.NewUserServiceClient(conn).ListUsers(ctx, &pb.ListUsersRequest{}, opts...)
 		if err != nil {
 			return nil, err
@@ -247,7 +265,7 @@ func grpcCreateUser(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "JSON inválido", http.StatusBadRequest)
 		return
 	}
-	callGRPC(w, "user-service", http.StatusCreated, func(ctx context.Context, conn *grpc.ClientConn, opts ...grpc.CallOption) (interface{}, error) {
+	callGRPC(w, r, "user-service", http.StatusCreated, func(ctx context.Context, conn *grpc.ClientConn, opts ...grpc.CallOption) (interface{}, error) {
 		return pb.NewUserServiceClient(conn).CreateUser(ctx, &req, opts...)
 	})
 }

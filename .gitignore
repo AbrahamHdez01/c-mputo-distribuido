@@ -11,3 +11,6 @@ simulador-mercado
 
 # Variables de entorno
 .env
+
+# Istio descargado por k8s/deploy.sh
+k8s/.istio/

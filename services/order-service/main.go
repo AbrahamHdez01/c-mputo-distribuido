@@ -226,7 +226,8 @@ func startGRPC() {
 func registerConsul() {
 	consulAddr := os.Getenv("CONSUL_ADDR")
 	if consulAddr == "" {
-		consulAddr = "consul:8500"
+		// En Kubernetes no hay Consul: el service discovery lo hace el clúster.
+		return
 	}
 
 	// Un ID distinto por réplica; si no, la segunda pisaría el registro de la primera.
@@ -262,7 +263,8 @@ func registerConsul() {
 func deregisterConsul() {
 	consulAddr := os.Getenv("CONSUL_ADDR")
 	if consulAddr == "" {
-		consulAddr = "consul:8500"
+		// En Kubernetes no hay Consul: el service discovery lo hace el clúster.
+		return
 	}
 
 	req, _ := http.NewRequest(

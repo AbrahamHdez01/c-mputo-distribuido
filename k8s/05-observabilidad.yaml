@@ -1,0 +1,207 @@
+# =============================================================================
+# 05-observabilidad.yaml — Los 3 pilares: LOGS, MÉTRICAS y TRAZAS
+#
+#   Pilar     Quién lo genera                 Dónde se guarda   Dónde se ve
+#   ───────   ─────────────────────────────   ───────────────   ─────────────────
+#   Logs      cada pod (stdout) + sidecars    Loki              Grafana → Explore
+#   Métricas  sidecars de Istio               Prometheus        Grafana / Kiali
+#   Trazas    sidecars de Istio               Jaeger            Jaeger UI / Kiali
+#
+# Prometheus, Grafana, Jaeger, Kiali y Loki son los "addons" oficiales de
+# Istio (deploy.sh los instala). Este archivo agrega lo que les falta:
+#   1. Encender trazas y access logs en todo el mesh (Telemetry)
+#   2. Fluent Bit: lee los logs de los pods y se los manda a Loki
+#   3. Publicar las interfaces web en localhost
+# =============================================================================
+
+# ── 1. Telemetry: trazas al 100 % y access log de cada petición ──────────────
+# Por defecto Istio solo traza el 1 % de las peticiones; para el simulador
+# trazamos todas. El access log hace que cada sidecar escriba una línea por
+# petición (método, ruta, código, duración...), y esa línea también va a Loki.
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: mesh-default
+  namespace: istio-system
+spec:
+  tracing:
+    - providers:
+        - name: jaeger
+      randomSamplingPercentage: 100
+  accessLogging:
+    - providers:
+        - name: envoy
+---
+# ── 2. Fluent Bit: recolector de logs ────────────────────────────────────────
+# Es un DaemonSet: corre UN pod por nodo. Lee los archivos de log que
+# Kubernetes escribe para cada contenedor del namespace "mercado", les pega
+# etiquetas (namespace, pod, app) y los manda a Loki.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fluent-bit
+  namespace: istio-system
+---
+# Permiso para leer pods/namespaces: así sabe a qué "app" pertenece cada log.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fluent-bit
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "namespaces"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fluent-bit
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fluent-bit
+subjects:
+  - kind: ServiceAccount
+    name: fluent-bit
+    namespace: istio-system
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fluent-bit
+  namespace: istio-system
+data:
+  fluent-bit.conf: |
+    [SERVICE]
+        Flush        2
+        Log_Level    info
+
+    # Lee los logs de los contenedores del namespace "mercado"
+    [INPUT]
+        Name              tail
+        Path              /var/log/containers/*_mercado_*.log
+        multiline.parser  docker, cri
+        Tag               kube.*
+        Mem_Buf_Limit     5MB
+        Skip_Long_Lines   On
+
+    # Agrega los datos del pod (nombre, namespace, etiqueta app...)
+    [FILTER]
+        Name         kubernetes
+        Match        kube.*
+        Merge_Log    Off
+        Annotations  Off
+
+    # Manda cada línea a Loki con etiquetas para poder filtrar en Grafana
+    [OUTPUT]
+        Name             loki
+        Match            kube.*
+        Host             loki.istio-system.svc.cluster.local
+        Port             3100
+        Labels           job=fluent-bit, namespace=$kubernetes['namespace_name'], pod=$kubernetes['pod_name'], container=$kubernetes['container_name'], app=$kubernetes['labels']['app']
+        Remove_Keys      kubernetes, stream, _p, time
+        Drop_Single_Key  raw
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: fluent-bit
+  namespace: istio-system
+spec:
+  selector:
+    matchLabels:
+      app: fluent-bit
+  template:
+    metadata:
+      labels:
+        app: fluent-bit
+    spec:
+      serviceAccountName: fluent-bit
+      containers:
+        - name: fluent-bit
+          image: fluent/fluent-bit:4.0.3
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - name: config
+              mountPath: /fluent-bit/etc/fluent-bit.conf
+              subPath: fluent-bit.conf
+            - name: varlog
+              mountPath: /var/log
+              readOnly: true
+            - name: dockercontainers
+              mountPath: /var/lib/docker/containers
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: fluent-bit
+        - name: varlog
+          hostPath:
+            path: /var/log
+        # En Docker Desktop los logs reales viven aquí (los de /var/log son enlaces)
+        - name: dockercontainers
+          hostPath:
+            path: /var/lib/docker/containers
+---
+# ── 3. Interfaces web publicadas en localhost ────────────────────────────────
+#   Grafana     → http://localhost:3001   (métricas + logs)
+#   Jaeger      → http://localhost:16686/jaeger  (trazas)
+#   Kiali       → http://localhost:20001  (grafo del mesh, candados de mTLS)
+#   Prometheus  → http://localhost:9090   (métricas crudas)
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana-ui
+  namespace: istio-system
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: grafana
+  ports:
+    - name: http
+      port: 3001
+      targetPort: 3000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger-ui
+  namespace: istio-system
+spec:
+  type: LoadBalancer
+  selector:
+    app: jaeger
+  ports:
+    - name: http
+      port: 16686
+      targetPort: 16686
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kiali-ui
+  namespace: istio-system
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: kiali
+  ports:
+    - name: http
+      port: 20001
+      targetPort: 20001
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus-ui
+  namespace: istio-system
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: prometheus
+  ports:
+    - name: http
+      port: 9090
+      targetPort: 9090

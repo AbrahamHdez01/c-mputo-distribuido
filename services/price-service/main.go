@@ -191,7 +191,8 @@ func getPrices(w http.ResponseWriter, r *http.Request) {
 func registerConsul() {
 	consulAddr := os.Getenv("CONSUL_ADDR")
 	if consulAddr == "" {
-		consulAddr = "consul:8500"
+		// En Kubernetes no hay Consul: el service discovery lo hace el clúster.
+		return
 	}
 	payload := map[string]interface{}{
 		"ID":      "price-service-" + hostname,
@@ -223,7 +224,8 @@ func registerConsul() {
 func deregisterConsul() {
 	consulAddr := os.Getenv("CONSUL_ADDR")
 	if consulAddr == "" {
-		consulAddr = "consul:8500"
+		// En Kubernetes no hay Consul: el service discovery lo hace el clúster.
+		return
 	}
 	req, _ := http.NewRequest(http.MethodPut, "http://"+consulAddr+"/v1/agent/service/deregister/price-service-"+hostname, nil)
 	client := &http.Client{Timeout: 3 * time.Second}

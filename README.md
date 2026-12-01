@@ -152,6 +152,39 @@ docker compose logs -f
 docker compose down
 ```
 
+### Opción C — Kubernetes (entrega final)
+
+Requisito: Docker Desktop con **Kubernetes activado** (Settings → Kubernetes →
+Enable Kubernetes) y al menos 8 GB de memoria. Antes, apaga la versión de
+compose (`docker compose down`) porque usan los mismos puertos.
+
+```bash
+./k8s/deploy.sh      # instala Istio + observabilidad, construye imágenes y despliega
+./k8s/verificar.sh   # demuestra réplicas, mTLS y genera tráfico
+```
+
+| Requisito | Cómo se cumple | Archivo |
+|---|---|---|
+| Clúster de Kubernetes | Todo corre en el namespace `mercado` | `k8s/` |
+| 3 microservicios × 3 réplicas | `order`, `price` y `user-service` con `replicas: 3` | `k8s/02-microservicios.yaml` |
+| mTLS | Istio (sidecar Envoy en cada pod) + `PeerAuthentication` STRICT | `k8s/04-mtls.yaml` |
+| Logs | Fluent Bit → Loki → Grafana | `k8s/05-observabilidad.yaml` |
+| Métricas | Sidecars de Istio → Prometheus → Grafana / Kiali | addons de Istio |
+| Trazas | Sidecars de Istio → Jaeger (100 % de muestreo) | `k8s/05-observabilidad.yaml` |
+
+| Interfaz | URL |
+|---|---|
+| Frontend | http://localhost:3000 |
+| API nginx / gRPC | http://localhost:8080 · http://localhost:8090 |
+| Grafana (métricas y logs) | http://localhost:3001 |
+| Jaeger (trazas) | http://localhost:16686/jaeger |
+| Kiali (grafo y candados de mTLS) | http://localhost:20001 |
+| Prometheus | http://localhost:9090 |
+
+Para borrar todo: `kubectl delete namespace mercado`.
+La documentación técnica y el diagrama de componentes están en
+`docs/Docs_0261312_Abraham_Martinez_Hernandez.pdf`.
+
 ---
 
 ## URLs
